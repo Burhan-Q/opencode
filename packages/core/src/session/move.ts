@@ -15,6 +15,7 @@ import { LocationServiceMap } from "../location-service-map.js"
 import { Project } from "../project.js"
 import { AbsolutePath, RelativePath } from "../schema.js"
 import { NotFoundError } from "./error.js"
+import { SessionDoorbell } from "./doorbell.js"
 import { SessionEvent } from "./event.js"
 import { SessionExecution } from "./execution.js"
 import { SessionInbox } from "./inbox.js"
@@ -127,7 +128,7 @@ const layer = Layer.effect(
           payload: destination,
           delivery: input.delivery ?? "steer",
         })
-        const outcome = yield* admission.serialized(
+        yield* admission.serialized(
           input.sessionID,
           Effect.gen(function* () {
             const latest = yield* get(input.sessionID)
@@ -141,11 +142,13 @@ const layer = Layer.effect(
               const cancellations = (yield* SessionInbox.moveIDs(database.db, input.sessionID)).map(
                 (item) => [SessionEvent.InboxCancelled, { sessionID: input.sessionID, inboxID: item.id }] as const,
               )
-              const moved = [SessionEvent.Moved, { sessionID: input.sessionID, ...destination }] as const
+              // A recovered move has no admission to ring the doorbell; pending input still needs a drain there.
+              const ring = { commit: () => SessionDoorbell.ring(database.db, input.sessionID, "input") }
+              const moved = [SessionEvent.Moved, { sessionID: input.sessionID, ...destination }, ring] as const
               const first = cancellations[0]
               if (!first) yield* bus.publish(...moved)
               else yield* bus.publishAll([first, ...cancellations.slice(1), moved])
-              return "moved" as const
+              return
             }
             yield* admission
               .admit({
@@ -155,12 +158,9 @@ const layer = Layer.effect(
                 wake: item.delivery === "queue" ? "input" : "steer",
               })
               .pipe(Effect.orDie)
-            return "admitted" as const
           }),
         )
-        // A recovered move has no admission to ring the doorbell; pending input still needs a drain there.
-        if (outcome === "moved") yield* execution.wake(input.sessionID)
-        else yield* execution.poke(input.sessionID)
+        yield* execution.poke(input.sessionID)
         const children = yield* store.list({ directory: session.location.directory, parentID: session.id })
         yield* Effect.forEach(
           children.filter((child) => child.location.workspaceID === session.location.workspaceID),
