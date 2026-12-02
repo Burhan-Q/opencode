@@ -1,6 +1,6 @@
 import { $ } from "bun"
 import { createHash } from "node:crypto"
-import { mkdir, rm } from "node:fs/promises"
+import { mkdir, readFile, rm } from "node:fs/promises"
 import path from "node:path"
 import { extraction, PLATFORM, VERSION } from "../../core/src/ripgrep/release"
 
@@ -17,7 +17,7 @@ export async function resolveRipgrep(target: { readonly os: string; readonly arc
     `ripgrep-${VERSION}-${config.platform}`,
     target.os === "win32" ? "rg.exe" : "rg",
   )
-  if (await Bun.file(executable).exists()) return executable
+  if (await Bun.file(executable).exists()) return withHash(executable)
 
   const filename = `ripgrep-${VERSION}-${config.platform}.${config.extension}`
   const response = await fetch(`https://github.com/BurntSushi/ripgrep/releases/download/${VERSION}/${filename}`)
@@ -34,5 +34,14 @@ export async function resolveRipgrep(target: { readonly os: string; readonly arc
   await $`${command.command} ${command.args}`.cwd(directory)
   await rm(archive)
   if (!(await Bun.file(executable).exists())) throw new Error(`${filename} did not contain ${executable}`)
-  return executable
+  return withHash(executable)
+}
+
+async function withHash(file: string) {
+  return {
+    path: file,
+    sha256: createHash("sha256")
+      .update(await readFile(file))
+      .digest("hex"),
+  }
 }

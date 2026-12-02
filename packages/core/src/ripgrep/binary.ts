@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto"
+import { readFile } from "node:fs/promises"
 import path from "path"
 import { Context, Effect, Layer, Stream } from "effect"
 import { HttpClient, HttpClientRequest } from "effect/http"
@@ -9,6 +9,7 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { httpClient } from "@opencode/util/effect/app-node-platform"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
+import { install, privateDirectory, sha256, write } from "../util/private-executable.js"
 import { which } from "../util/which.js"
 import bundled from "./bundled.js"
 import { extraction, PLATFORM, VERSION } from "./release.js"
@@ -21,6 +22,8 @@ export namespace RipgrepBinary {
   }
 
   export class Service extends Context.Service<Service, Interface>()("@opencode/RipgrepBinary") {}
+
+  const toError = (cause: unknown) => (cause instanceof Error ? cause : new Error(String(cause)))
 
   const layer = Layer.effect(
     Service,
@@ -64,30 +67,54 @@ export namespace RipgrepBinary {
         )
         if (!(yield* fs.isFile(extracted))) throw new Error(`ripgrep archive did not contain executable: ${extracted}`)
 
-        yield* fs.copyFile(extracted, target)
-        if (process.platform !== "win32") yield* fs.chmod(target, 0o755)
+        yield* Effect.tryPromise({
+          try: async () => {
+            await privateDirectory(root, "rg")
+            await privateDirectory(path.dirname(target), "rg")
+            const bytes = new Uint8Array(await readFile(extracted))
+            await write({
+              directory: path.dirname(target),
+              destination: target,
+              name: "rg",
+              bytes,
+              sha256: sha256(bytes),
+            })
+          },
+          catch: toError,
+        })
       }, Effect.scoped)
 
-      // One folder per pinned version, so a new pin replaces the copy an older OpenCode installed.
-      const target = path.join(global.bin, `ripgrep-${VERSION}`, `rg${process.platform === "win32" ? ".exe" : ""}`)
+      const executable = process.platform === "win32" ? "rg.exe" : "rg"
+      const root = path.join(global.bin, "ripgrep")
+      // Downloads go in one folder per pinned version, so a new pin replaces the copy an older OpenCode installed. The
+      // archive is checked against the pinned hash; the extracted copy isn't checked again on reuse.
+      const target = path.join(root, VERSION, executable)
       const existing = Effect.gen(function* () {
-        const system = yield* Effect.sync(() => which(process.platform === "win32" ? "rg.exe" : "rg"))
+        const system = yield* Effect.sync(() => which(executable))
         if (system && (yield* fs.isFile(system).pipe(Effect.orDie))) return system
+        if (bundled) return
         if (yield* fs.isFile(target).pipe(Effect.orDie)) return target
       })
+      // Like opencode-pty: `<root>/<version>-<sha16>/rg`, checked against the embedded hash, reinstalled if it differs.
+      const installBundled = (asset: NonNullable<typeof bundled>) =>
+        Effect.tryPromise({
+          try: () =>
+            install({
+              root,
+              name: "rg",
+              version: VERSION,
+              sha256: asset.sha256,
+              read: async () => new Uint8Array(await readFile(asset.path)),
+              replaceInvalid: true,
+            }),
+          catch: toError,
+        })
 
       const filepath = yield* Effect.cached(
         Effect.gen(function* () {
           const found = yield* existing
           if (found) return found
-
-          if (bundled) {
-            // Written beside the target and renamed, so another process never runs a partly written copy.
-            const temporary = `${target}.${process.pid}.tmp`
-            yield* fs.writeWithDirs(temporary, yield* fs.readFile(bundled), 0o755)
-            yield* fs.rename(temporary, target)
-            return target
-          }
+          if (bundled) return yield* installBundled(bundled)
 
           // ripgrep's glibc build can't run on musl, so musl arm64 machines, found by their loader, take the musl one.
           const musl =
@@ -103,7 +130,6 @@ export namespace RipgrepBinary {
           const archive = path.join(global.bin, filename)
 
           yield* Effect.logInfo("downloading ripgrep", { url })
-          yield* fs.ensureDir(path.dirname(target)).pipe(Effect.orDie)
           const bytes = yield* HttpClientRequest.get(url).pipe(
             http.execute,
             Effect.flatMap((response) => response.arrayBuffer),
@@ -134,7 +160,7 @@ export namespace RipgrepBinary {
   )
 
   export function verify(bytes: Uint8Array, filename: string, expected: string) {
-    const actual = createHash("sha256").update(bytes).digest("hex")
+    const actual = sha256(bytes)
     if (actual !== expected)
       throw new Error(`ripgrep download ${filename} failed SHA-256 verification: expected ${expected}, got ${actual}`)
   }

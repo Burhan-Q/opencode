@@ -155,8 +155,8 @@ export default { path: file, version: ${JSON.stringify(opencodePty.version)}, sh
       build.onLoad({ filter: /ripgrep[/\\]bundled\.ts$/ }, () => ({
         loader: "js",
         contents: ripgrep
-          ? `import file from ${JSON.stringify(ripgrep.replaceAll("\\", "/"))} with { type: "file" }
-export default file`
+          ? `import file from ${JSON.stringify(ripgrep.path.replaceAll("\\", "/"))} with { type: "file" }
+export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
           : "export default undefined",
       }))
     },
