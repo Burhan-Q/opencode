@@ -65,9 +65,10 @@ const directoryAttachment = (file: FileAttachment): TextPart => ({
 /** Where a pasted attachment's copy is, by attachment; see {@link SessionBlob.attachmentPaths}. */
 export type AttachmentPaths = ReadonlyMap<FileAttachment, string>
 
+// Says nothing about the media being visible: a model without image or PDF input gets an error in its place.
 const savedAt = (file: FileAttachment, path: string) =>
   TextPart.make(
-    `The attached file${file.name === undefined ? "" : ` "${file.name}"`} is also saved at "${path}". Use this path only if a task needs the file itself, for example to edit or copy it; it is already visible to you, so don't read it just to view it.`,
+    `The attached file${file.name === undefined ? "" : ` "${file.name}"`} is also saved at "${path}". Use this path when a task needs the file itself, for example to edit or copy it.`,
   )
 
 const attachmentContent = (file: FileAttachment, paths?: AttachmentPaths): Array<TextPart | MediaPart> => {

@@ -415,7 +415,7 @@ Earlier work
         content: [
           TextPart.make("Look"),
           TextPart.make(
-            'The attached file "cat.png" is also saved at "/tmp/attachments/ses/abc/cat.png". Use this path only if a task needs the file itself, for example to edit or copy it; it is already visible to you, so don\'t read it just to view it.',
+            'The attached file "cat.png" is also saved at "/tmp/attachments/ses/abc/cat.png". Use this path when a task needs the file itself, for example to edit or copy it.',
           ),
           { type: "media", media: Media.base64(Base64.make("aGVsbG8="), "image/png"), filename: "cat.png" },
           TextPart.make(
